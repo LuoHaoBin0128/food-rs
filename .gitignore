@@ -16,3 +16,5 @@ temp_*.json
 test*.json
 rec_debug.json
 t1.json
+ip2region.xdb
+server.js.bak.*
