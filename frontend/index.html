@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title data-i18n="pageTitle">味来时光 - AI 智能美食推荐引擎</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <style>
+    :root {
+      --font-body: 'Inter', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+      --color-primary: #FF6B35;
+      --color-primary-hover: #E55A2B;
+      --color-primary-light: rgba(255,107,53,.08);
+      --color-bg: #FDF6F0;
+      --color-surface: #FFFFFF;
+      --color-text: #2D1F14;
+      --color-text-secondary: #8B7355;
+      --color-border: #E8DDD4;
+      --color-accent: #F4A261;
+      --color-success: #52B788;
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 26px;
+      --shadow-sm: 0 1px 3px rgba(0,0,0,.04);
+      --shadow-md: 0 4px 16px rgba(0,0,0,.06);
+      --shadow-lg: 0 12px 36px rgba(0,0,0,.1);
+      --glass-bg: rgba(255,255,255,.7);
+      --glass-border: rgba(0,0,0,.06);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    input, textarea { -webkit-appearance: none; -moz-appearance: none; appearance: none; -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: var(--font-body);
+      background: var(--color-bg);
+      color: var(--color-text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow-x: hidden;
+      max-width: 100vw;
+      width: 100%;
+    }
+    #mainSearchInput, #overlaySearchInput {
+      font-size: 16px !important;
+      -webkit-text-size-adjust: 100% !important;
+    }
+    #app { overflow-x: hidden; max-width: 100%; }
+    .location-overlay {
+      position: fixed; inset: 0; z-index: 100;
+      background: linear-gradient(170deg, #fef9f0 0%, #fff5e8 30%, #fef7f0 60%, #fff8f2 100%);
+      display: flex; align-items: flex-start; justify-content: center;
+      overflow: hidden; overflow-y: auto; font-family: var(--font-body);
+      padding-top: 6vh;
+    }
+    .ol-blob { position: absolute; border-radius: 50%; pointer-events: none; opacity: .5; }
+    .ol-blob-1 { width: 260px; height: 260px; top: -10%; right: -12%; background: rgba(255,154,139,.22); }
+    .ol-blob-2 { width: 180px; height: 180px; bottom: 8%; left: -10%; background: rgba(244,162,97,.16); }
+    .ol-blob-3 { width: 120px; height: 120px; top: 40%; right: 15%; background: rgba(82,183,136,.12); }
+    .ol-card {
+      padding: 24px 24px 20px; max-width: 380px; width: 100%;
+      text-align: center; position: relative; z-index: 1;
+      animation: olIn .7s cubic-bezier(.16,1,.3,1) .05s both;
+    }
+    @keyframes olIn { from { opacity: 0; transform: translateY(20px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .ol-logo { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 18px; }
+    .ol-logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--color-primary); animation: olLogoPulse 2s ease-in-out infinite; }
+    @keyframes olLogoPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,107,53,.4); } 50% { box-shadow: 0 0 0 8px rgba(255,107,53,0); } }
+    @keyframes ldGuideIn { from { opacity: 0; transform: translateY(30px) scale(.92); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .animate-ldGuideIn { animation: ldGuideIn .5s cubic-bezier(.16,1,.3,1) both; }
+    .ol-logo-text { font-size: 11px; font-weight: 600; letter-spacing: .12em; color: var(--color-text-secondary); text-transform: uppercase; }
+    .ol-title { font-size: 34px; font-weight: 900; color: #2d1f14; margin: 0 0 4px; letter-spacing: -.02em; line-height: 1.1; }
+    .ol-title span { color: #ff6b45; }
+    .ol-subtitle { font-size: 14px; color: #b8a08a; margin: 0 0 18px; font-weight: 500; letter-spacing: .04em; }
+    .ol-search-wrap { margin-bottom: 6px; }
+    .ol-search {
+      display: flex; align-items: center; gap: 8px;
+      background: #fff; border: 1.5px solid #e8ddd4;
+      border-radius: 50px; padding: 4px 4px 4px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .ol-search svg { flex-shrink: 0; width: 18px; height: 18px; color: #c4a894; }
+    .ol-search input { flex: 1; border: none; outline: none; background: transparent; font-size: 16px; color: #2d1f14; font-family: var(--font-body); min-width: 0; padding: 8px 0; }
+    .ol-search input::placeholder { color: #c4a894; }
+    .ol-search .ol-mic-btn {
+      flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%;
+      border: none; background: transparent; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      color: #c4a894; transition: all .25s;
+    }
+    .ol-search .ol-mic-btn:hover { color: #ff6b45; background: rgba(255,107,69,.06); }
+    .ol-search .ol-mic-btn.listening { color: #ff6b45; background: rgba(255,107,69,.1); animation: olMicPulse 1.2s ease-in-out infinite; }
+    @keyframes olMicPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,107,69,.2); } 50% { box-shadow: 0 0 0 10px rgba(255,107,69,0); } }
+    .ol-search .ol-search-btn {
+      flex-shrink: 0; height: 36px; padding: 0 18px;
+      border-radius: 50px; border: none; cursor: pointer;
+      background: #ff6b45; color: #fff; font-weight: 600;
+      font-size: 14px; font-family: var(--font-body);
+      transition: all .25s; letter-spacing: .02em;
+    }
+    .ol-search .ol-search-btn:hover { background: #e55a2b; transform: scale(1.03); }
+    .v-status { font-size: 12px; color: #c4a894; margin-bottom: 16px; min-height: 18px; text-align: center; }
+    .v-status.listening { color: #ff6b45; }
+    .v-status.processing { color: #f4a261; }
+    /* ===== 现代极简美食转盘 ===== */
+    .ol-roulette-section { position: relative; }
+    .ol-roulette-label { font-size: 12px; color: #a3917a; margin-bottom: 14px; font-weight: 600; text-align: center; letter-spacing: .04em; }
+    .ol-roulette-wrap { position: relative; }
+    /* 轮盘容器 */
+    .ol-wheel-outer { position: relative; width: 210px; height: 210px; margin: 0 auto; }
+    /* 指针 */
+    .ol-wheel-pointer-wrap { position: absolute; top: -12px; left: 50%; transform: translateX(-50%); z-index: 10; }
+    .ol-wheel-pointer-inner { width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-top: 17px solid #2d1f14; margin: 0 auto; }
+    .ol-wheel-pointer-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff6b45; margin: 0 auto; }
+    /* 外圈 */
+    .ol-wheel-box {
+      width: 210px; height: 210px; border-radius: 50%; position: relative;
+      background: #f5ede3;
+      box-shadow: 0 2px 20px rgba(0,0,0,.08), 0 0 0 1px rgba(0,0,0,.04), inset 0 0 0 4px #fff;
+    }
+    /* 轮盘 */
+    .ol-wheel {
+      position: absolute; inset: 6px; border-radius: 50%;
+      background: conic-gradient(from 22.5deg,
+        #ff8a65 0deg 45deg,      /* 火锅 - 珊瑚 */
+        #ffb74d 45deg 90deg,      /* 日料 - 暖橙 */
+        #ef5350 90deg 135deg,     /* 川菜 - 红 */
+        #ffa726 135deg 180deg,    /* 粤菜 - 琥珀 */
+        #ab8e6a 180deg 225deg,    /* 烧烤 - 棕 */
+        #78909c 225deg 270deg,    /* 西餐 - 蓝灰 */
+        #f48fb1 270deg 315deg,    /* 甜品 - 粉 */
+        #ffcc02 315deg 360deg     /* 小吃 - 黄 */
+      );
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      box-shadow: inset 0 1px 3px rgba(255,255,255,.3), inset 0 -1px 3px rgba(0,0,0,.08);
+    }
+    .ol-wheel::after {
+      content: ''; position: absolute; inset: 1px; border-radius: 50%;
+      border: 1px solid rgba(255,255,255,.3); pointer-events: none;
+    }
+    /* 中心 */
+    .ol-wheel-center-group { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 2; pointer-events: none; }
+    .ol-wheel-center {
+      width: 52px; height: 52px; border-radius: 50%; background: #fff;
+      box-shadow: 0 2px 12px rgba(0,0,0,.1), 0 0 0 3px rgba(0,0,0,.06);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; pointer-events: auto; cursor: pointer; z-index: 3;
+      transition: transform .15s;
+    }
+    .ol-wheel-center:active { transform: scale(.93); }
+    /* 标签 */
+    .ol-wheel-tag { position: absolute; font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.25); pointer-events: none; z-index: 2; }
+    .ol-tag-0 { top: 32px; left: 50%; transform: translateX(-50%); }
+    .ol-tag-1 { top: 52px; right: 24px; }
+    .ol-tag-2 { right: 14px; top: 50%; transform: translateY(-50%); }
+    .ol-tag-3 { bottom: 52px; right: 26px; }
+    .ol-tag-4 { bottom: 30px; left: 50%; transform: translateX(-50%); }
+    .ol-tag-5 { bottom: 52px; left: 26px; }
+    .ol-tag-6 { left: 14px; top: 50%; transform: translateY(-50%); }
+    .ol-tag-7 { top: 52px; left: 24px; }
+    /* 结果卡片 — 精品美食卡片 */
+    .ol-roulette-result { margin-top: 16px; }
+    .ol-roulette-result-card {
+      background: linear-gradient(160deg, #ffffff 0%, #fefaf5 40%, #fff8f0 100%);
+      border-radius: 20px; padding: 20px; text-align: center;
+      box-shadow: 0 8px 32px rgba(0,0,0,.08), 0 2px 8px rgba(0,0,0,.04), 0 0 0 1px rgba(0,0,0,.03);
+      animation: olCardIn .4s cubic-bezier(.22,.61,.09,.99) both;
+    }
+    @keyframes olCardIn { from { opacity: 0; transform: translateY(12px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .ol-roulette-result-emoji { font-size: 48px; line-height: 1; margin-bottom: 6px; animation: olEmojiBounce .5s .15s cubic-bezier(.22,.61,.09,.99) both; }
+    @keyframes olEmojiBounce { 0% { transform: scale(0); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
+    .ol-roulette-result-name { font-size: 20px; font-weight: 800; color: #2d1f14; margin-bottom: 2px; letter-spacing: .01em; }
+    .ol-roulette-result-category { display: inline-block; font-size: 11px; font-weight: 600; color: #b8a08a; background: #faf5ef; border-radius: 20px; padding: 3px 12px; margin-bottom: 10px; letter-spacing: .04em; text-transform: uppercase; }
+    .ol-roulette-result-rating-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 8px; }
+    .ol-roulette-result-score { font-size: 28px; font-weight: 800; color: #ff6b45; line-height: 1; }
+    .ol-roulette-result-score-sub { font-size: 12px; color: #b8a08a; font-weight: 500; }
+    .ol-roulette-result-stars-row { display: flex; gap: 3px; justify-content: center; align-items: center; }
+    .ol-roulette-result-star { width: 18px; height: 18px; border-radius: 3px; display: inline-block; }
+    .ol-roulette-result-star.full { background: linear-gradient(135deg, #ff6b45, #ff8a65); box-shadow: 0 2px 6px rgba(255,107,69,.25); }
+    .ol-roulette-result-star.half { background: linear-gradient(135deg, #ff6b45 50%, #e8ddd4 50%); box-shadow: 0 2px 6px rgba(255,107,69,.15); }
+    .ol-roulette-result-star.empty { background: #e8ddd4; }
+    .ol-roulette-result-divider { width: 40px; height: 2px; background: linear-gradient(90deg, transparent, #e8ddd4, transparent); margin: 10px auto; border-radius: 1px; }
+    .ol-roulette-result-meta { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 4px; }
+    .ol-roulette-result-meta-item { font-size: 12px; color: #8b7355; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+    .ol-roulette-result-meta-item.price { color: #ff6b45; font-size: 15px; font-weight: 800; }
+    .ol-roulette-result-addr { font-size: 12px; color: #b8a08a; margin-bottom: 14px; display: flex; align-items: center; justify-content: center; gap: 4px; }
+    .ol-roulette-result-addr svg { flex-shrink: 0; }
+    .ol-roulette-result-actions { display: flex; gap: 10px; margin-top: 12px; }
+    .ol-roulette-result-actions .ol-btn { flex: 1; padding: 12px 20px; }
+    /* 转盘结果专属画面 */
+    .ol-roulette-screen { text-align: center; animation: olCardIn .35s cubic-bezier(.22,.61,.09,.99) both; margin-top: -6px; }
+    .ol-roulette-screen .ol-roulette-label { margin-bottom: 10px; }
+    .ol-rs-actions { display: flex; gap: 10px; margin-top: 14px; }
+    .ol-rs-btn {
+      flex: 1; padding: 11px 18px; border-radius: 50px; border: none;
+      font-size: 13px; font-weight: 600; cursor: pointer; font-family: var(--font-body);
+      transition: all .25s; letter-spacing: .03em;
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+    }
+    .ol-rs-btn.back {
+      background: #fff; color: #6b5e53; border: 1.5px solid #e0d5c8;
+      box-shadow: 0 1px 3px rgba(0,0,0,.04);
+    }
+    .ol-rs-btn.back:hover { border-color: #c4a894; color: #4a3520; background: #fdf9f5; }
+    .ol-rs-btn.retry {
+      background: linear-gradient(135deg, #ff6b45, #ff8a65);
+      color: #fff; box-shadow: 0 4px 14px rgba(255,107,69,.25);
+    }
+    .ol-rs-btn.retry:hover { box-shadow: 0 6px 20px rgba(255,107,69,.35); transform: translateY(-1px); }
+    #olRouletteResultCard { margin-top: 14px; }
+    .ol-actions { display: flex; gap: 10px; justify-content: center; margin-bottom: 14px; }
+    .ol-btn { padding: 10px 20px; border-radius: 50px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; font-family: var(--font-body); transition: all .25s; letter-spacing: .02em; }
+    .ol-btn.primary { background: #ff6b45; color: #fff; box-shadow: 0 4px 14px rgba(255,107,69,.3); }
+    .ol-btn.primary:hover { background: #e55a2b; transform: translateY(-1px); }
+    .ol-btn.ghost { background: transparent; color: #b8a08a; border: 1.5px solid #e0d0c0; }
+    .ol-btn.ghost:hover { border-color: #ff6b45; color: #ff6b45; }
+    .ol-divider { width: 48px; height: 2px; background: #e8ddd4; margin: 0 auto 10px; border-radius: 1px; }
+    .ol-loc { font-size: 12px; color: #b8a08a; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; }
+    .ol-loc-dot { width: 7px; height: 7px; border-radius: 50%; background: #ccc; flex-shrink: 0; }
+    .ol-loc-dot.found { background: #22c55e; animation: olLocPulse 2s ease-in-out infinite; }
+    @keyframes olLocPulse { 0%,100% { opacity: 1; box-shadow: 0 0 3px #22c55e; } 50% { opacity: .3; box-shadow: 0 0 10px #22c55e; } }
+    .ol-wifi-denied .ol-title { font-size: 22px; color: #b8a08a; }
+    .ol-wifi-denied .ol-subtitle { font-size: 13px; }
+    .ol-wifi-denied .ol-roulette-wrap, .ol-wifi-denied .ol-roulette-label, .ol-wifi-denied .ol-search-wrap, .ol-wifi-denied .v-status { display: none; }
+    .ol-wifi-denied .ol-btn.ghost { border-color: #ff6b45; color: #ff6b45; }
+    @media (max-width: 380px) {
+      .ol-card { padding: 20px 18px 16px; }
+      .ol-title { font-size: 30px; }
+      .ol-wheel-outer { width: 180px; height: 180px; }
+      .ol-wheel-box { width: 180px; height: 180px; }
+      .ol-wheel-center { width: 44px; height: 44px; font-size: 19px; }
+      .ol-wheel-tag { font-size: 11px; }
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: { 50:'#fff5f0',100:'#ffe8dd',200:'#ffc9b0',300:'#ffa07d',400:'#ff7a4d',500:'#ff6b35',600:'#e55a2b',700:'#cc4a22',800:'#993315',900:'#66200b' },
+            accent: { 50:'#fef7f0',100:'#fcecdb',200:'#f8d5b0',300:'#f4a261',400:'#e8894a',500:'#d47038' }
+          }
+        }
+      }
+    }
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+</head>
+<body class="min-h-screen bg-[#FDF6F0]" data-version="v119">
+
+  <div id="locationOverlay" class="location-overlay">
+    <div class="ol-blob ol-blob-1"></div>
+    <div class="ol-blob ol-blob-2"></div>
+    <div class="ol-blob ol-blob-3"></div>
+    <div class="ol-card" id="olMainCard">
+      <div id="olMainContent">
+        <div class="ol-logo"><span class="ol-logo-dot"></span><span class="ol-logo-text">AI · FOOD · DISCOVERY</span></div>
+        <h1 class="ol-title">越用越<span>懂你</span></h1>
+        <p class="ol-subtitle">你的AI美食管家</p>
+        <div class="ol-search-wrap">
+          <div class="ol-search" id="overlaySearchBox">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="overlaySearchInput" placeholder="想吃什么？" style="font-size:16px" autocomplete="off">
+            <button id="overlayVoiceBtn" class="ol-mic-btn" title="语音搜索">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <button onclick="searchFromOverlay()" class="ol-search-btn">探索</button>
+          </div>
+        </div>
+        <div class="v-status" id="voiceStatusArea"></div>
+        <div class="ol-roulette-section">
+          <p class="ol-roulette-label">盲盒大转盘</p>
+          <div class="ol-roulette-wrap" id="overlayRouletteWrap">
+            <div class="ol-wheel-outer">
+              <div class="ol-wheel-pointer-wrap">
+                <div class="ol-wheel-pointer-inner"></div>
+                <div class="ol-wheel-pointer-dot"></div>
+              </div>
+              <div class="ol-wheel-box">
+                <div class="ol-wheel" id="overlayRoulette" onclick="spinOverlayRoulette()">
+                  <span class="ol-wheel-tag ol-tag-0">🔥 火锅</span>
+                  <span class="ol-wheel-tag ol-tag-1">🍣 日料</span>
+                  <span class="ol-wheel-tag ol-tag-2">🌶 川菜</span>
+                  <span class="ol-wheel-tag ol-tag-3">🥘 粤菜</span>
+                  <span class="ol-wheel-tag ol-tag-4">🍖 烧烤</span>
+                  <span class="ol-wheel-tag ol-tag-5">🥩 西餐</span>
+                  <span class="ol-wheel-tag ol-tag-6">🍰 甜品</span>
+                  <span class="ol-wheel-tag ol-tag-7">🥟 小吃</span>
+                </div>
+                <div class="ol-wheel-center-group">
+                  <div class="ol-wheel-center" onclick="spinOverlayRoulette()">🎯</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ol-actions">
+          <button onclick="skipToRecommend()" class="ol-btn primary">AI 智能推荐</button>
+          <button onclick="skipForever()" class="ol-btn ghost">不再提示</button>
+        </div>
+        <div class="ol-divider"></div>
+        <p id="locationText" class="ol-loc"><span class="ol-loc-dot"></span> 正在定位...</p>
+      </div>
+      <!-- 转盘结果专属画面 -->
+      <div id="olRouletteScreen" class="ol-roulette-screen hidden">
+        <div class="ol-roulette-section">
+          <p class="ol-roulette-label">盲盒大转盘</p>
+          <div class="ol-roulette-wrap" id="overlayRouletteWrap2">
+            <div class="ol-wheel-outer">
+              <div class="ol-wheel-pointer-wrap">
+                <div class="ol-wheel-pointer-inner"></div>
+                <div class="ol-wheel-pointer-dot"></div>
+              </div>
+              <div class="ol-wheel-box">
+                <div class="ol-wheel" id="overlayRoulette2" onclick="spinOverlayRoulette()">
+                  <span class="ol-wheel-tag ol-tag-0">🔥 火锅</span>
+                  <span class="ol-wheel-tag ol-tag-1">🍣 日料</span>
+                  <span class="ol-wheel-tag ol-tag-2">🌶 川菜</span>
+                  <span class="ol-wheel-tag ol-tag-3">🥘 粤菜</span>
+                  <span class="ol-wheel-tag ol-tag-4">🍖 烧烤</span>
+                  <span class="ol-wheel-tag ol-tag-5">🥩 西餐</span>
+                  <span class="ol-wheel-tag ol-tag-6">🍰 甜品</span>
+                  <span class="ol-wheel-tag ol-tag-7">🥟 小吃</span>
+                </div>
+                <div class="ol-wheel-center-group">
+                  <div class="ol-wheel-center" onclick="spinOverlayRoulette()">🎯</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="olRouletteResultCard"></div>
+        <div class="ol-rs-actions">
+          <button onclick="closeRouletteScreen()" class="ol-rs-btn back">← 返回</button>
+          <button onclick="spawnRouletteAgain()" class="ol-rs-btn retry">🔄 再转一次</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="app" class="max-w-lg mx-auto px-4 pb-24 hidden">
+    <header class="sticky top-0 z-50 bg-[#FDF6F0]/90 backdrop-blur-xl py-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-1.5">
+          <div class="w-7 h-7 rounded-lg bg-primary-500 flex items-center justify-center shadow-md">
+            <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
+          </div>
+          <span class="text-sm font-extrabold text-[#2D1F14]">味来时光</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button onclick="showCityPicker()" class="text-xs text-[#8B7355] bg-white/60 rounded-full px-2.5 py-1 hover:bg-white transition-colors flex items-center gap-1">
+            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span id="currentCityDisplay" class="font-semibold"></span>
+          </button>
+          <button onclick="openProfile()" class="w-7 h-7 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors shadow-sm">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="mb-2">
+      <div class="flex items-center gap-1.5 bg-white rounded-xl px-2.5 py-2 shadow-sm border border-[#E8DDD4]">
+        <svg class="w-3.5 h-3.5 text-primary-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="mainSearchInput" placeholder="搜索美食、餐厅或菜系..." class="flex-1 border-none outline-none bg-transparent text-[#2D1F14] placeholder-[#C4A894] font-medium" style="font-size:16px" autocomplete="off">
+        <button id="mainVoiceBtn" onclick="startMainVoiceSearch()" class="w-7 h-7 rounded-full flex items-center justify-center text-[#C4A894] hover:text-primary-500 hover:bg-primary-50 transition-colors flex-shrink-0" title="语音搜索">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+        <button onclick="performMainSearch()" class="bg-primary-500 hover:bg-primary-600 text-white rounded-lg px-3 py-1 text-xs font-semibold transition-colors flex-shrink-0">搜索</button>
+      </div>
+      <div id="mainVoiceStatus" class="text-[10px] text-[#C4A894] mt-0.5 ml-2 min-h-[14px]"></div>
+    </div>
+
+    <p class="text-xs font-bold text-primary-600 whitespace-nowrap mt-0.5 mb-1.5" id="recommendCount"></p>
+
+    <div id="recommendList" class="space-y-2 pb-4"></div>
+
+    <div id="recommendLoading" class="text-center py-12 hidden">
+      <div class="inline-flex flex-col items-center gap-2 bg-white/70 backdrop-blur rounded-2xl px-6 py-4 shadow-sm">
+        <div class="flex items-center gap-3">
+          <svg class="animate-spin w-5 h-5 text-primary-500" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" stroke-dasharray="32" stroke-linecap="round"/></svg>
+          <span id="loadingPhaseText" class="text-sm text-[#8B7355] font-medium">正在搜索实时餐厅数据...</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="recommendEmpty" class="text-center py-16 hidden">
+      <div class="text-6xl mb-4">🍽️</div>
+      <p class="text-[#8B7355] font-medium">暂无推荐，换个关键词试试吧</p>
+    </div>
+
+    <div id="errorState" class="text-center py-12 hidden">
+      <div class="text-5xl mb-3">🔌</div>
+      <p class="text-[#8B7355] font-medium mb-3">网络连接失败</p>
+      <button onclick="retrySearch()" class="bg-primary-500 text-white px-6 py-2 rounded-full text-sm font-semibold hover:bg-primary-600 transition-colors">重新连接</button>
+    </div>
+  </div>
+
+  <nav id="bottomNav" class="fixed bottom-0 inset-x-0 max-w-lg mx-auto bg-white/85 backdrop-blur-xl border-t border-[#E8DDD4] z-[80] hidden">
+    <div class="flex items-center justify-around py-1.5">
+      <button onclick="scrollToTop()" class="flex flex-col items-center gap-0.5 nav-tab" id="navTab0">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+        <span class="text-[10px] font-semibold">首页</span>
+      </button>
+      <button onclick="openLocalDiscovery()" class="flex flex-col items-center gap-0.5 nav-tab" id="navTab1">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+        <span class="text-[10px] font-semibold">本地觅新</span>
+      </button>
+      <button onclick="openSocialFeed()" class="flex flex-col items-center gap-0.5 nav-tab" id="navTab2">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="text-[10px] font-semibold">社区</span>
+      </button>
+      <button onclick="openProfile()" class="flex flex-col items-center gap-0.5 nav-tab" id="navTab3">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span class="text-[10px] font-semibold">我的</span>
+      </button>
+    </div>
+  </nav>
+
+  <div id="localDiscoveryGuide" class="fixed inset-0 z-[70] flex items-center justify-center hidden">
+    <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" onclick="dismissLocalDiscoveryGuide()"></div>
+    <div class="relative bg-white rounded-[28px] p-6 mx-5 max-w-sm w-full shadow-2xl animate-ldGuideIn overflow-hidden">
+      <div class="absolute top-0 right-0 w-32 h-32 bg-gradient-to-bl from-amber-100/60 to-transparent rounded-full -translate-y-1/2 translate-x-1/4 pointer-events-none"></div>
+      <div class="absolute bottom-0 left-0 w-24 h-24 bg-gradient-to-tr from-orange-50/80 to-transparent rounded-full translate-y-1/3 -translate-x-1/4 pointer-events-none"></div>
+      <div class="relative text-center">
+        <div class="w-16 h-16 mx-auto mb-4 bg-gradient-to-br from-amber-50 to-orange-100 rounded-2xl flex items-center justify-center text-3xl shadow-sm">🧭</div>
+        <h3 class="text-lg font-extrabold text-[#2D1F14] mb-1.5">本地觅新</h3>
+        <p class="text-[13px] text-[#B8A08A] font-medium leading-relaxed mb-2">纯本地特色 · 不依赖算法</p>
+        <div class="bg-[#FDF6F0] rounded-2xl p-4 mb-5 text-left">
+          <div class="flex items-start gap-2.5 mb-2.5">
+            <span class="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center flex-shrink-0 mt-0.5"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#E55A2B" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span>
+            <span class="text-xs text-[#5D4037] leading-relaxed">不参与 AI 推荐算法评分</span>
+          </div>
+          <div class="flex items-start gap-2.5 mb-2.5">
+            <span class="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center flex-shrink-0 mt-0.5"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#E55A2B" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span>
+            <span class="text-xs text-[#5D4037] leading-relaxed">不依赖用户档案与口味偏好</span>
+          </div>
+          <div class="flex items-start gap-2.5">
+            <span class="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center flex-shrink-0 mt-0.5"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#E55A2B" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span>
+            <span class="text-xs text-[#5D4037] leading-relaxed">只展示你所在城市的本地特色店铺</span>
+          </div>
+        </div>
+        <button onclick="dismissLocalDiscoveryGuide()" class="w-full bg-gradient-to-r from-primary-500 to-accent-400 text-white rounded-2xl py-3.5 font-bold text-sm shadow-lg shadow-primary-200/30 active:scale-[0.98] transition-transform">开始探索本地美味</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="communityPage" class="fixed inset-0 z-50 bg-[#FDF6F0] overflow-y-auto hidden">
+    <div class="sticky top-0 z-10 bg-[#FDF6F0]/95 backdrop-blur-xl px-5 py-3 flex items-center justify-between border-b border-[#E8DDD4]/50">
+      <button onclick="closeCommunityPage()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <div class="flex items-center gap-1 bg-white/60 rounded-full p-0.5">
+        <button id="communityTabCircle" onclick="switchCommunityTab('circle')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-primary-500 text-white transition-all">美食圈</button>
+        <button id="communityTabMeal" onclick="switchCommunityTab('meal')" class="px-4 py-1.5 rounded-full text-xs font-semibold text-[#8B7355] transition-all">约饭</button>
+      </div>
+      <div class="w-8"></div>
+    </div>
+    <div id="communityCircleTab" class="px-5 pt-5 pb-24">
+      <div id="circleFeed" class="space-y-3"><h3 class="text-sm font-bold text-[#2D1F14] mb-3" id="circleFeedTitle">🔥 美食圈动态</h3><div id="circleFeedList"></div></div>
+    </div>
+    <div id="communityMealTab" class="px-5 pt-5 pb-24 hidden">
+      <div class="flex items-center gap-1 bg-white/60 rounded-full p-0.5 mb-5 w-fit mx-auto">
+        <button id="mealSubTabBuddy" onclick="switchMealSubTab('buddy')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-primary-500 text-white transition-all">搭子约饭</button>
+        <button id="mealSubTabFriend" onclick="switchMealSubTab('friend')" class="px-4 py-1.5 rounded-full text-xs font-semibold text-[#8B7355] transition-all">好友约饭</button>
+      </div>
+      <button onclick="createMealPlan()" class="w-full mb-5 bg-gradient-to-r from-primary-500 to-accent-400 text-white rounded-2xl py-4 px-5 font-bold text-sm shadow-lg shadow-primary-200/30 active:scale-[0.98] transition-transform flex items-center justify-center gap-2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>发起约饭</button>
+      <div id="mealPlanList" class="space-y-3"><h3 class="text-sm font-bold text-[#2D1F14] mb-3" id="mealListTitle">🍽️ 最新约饭</h3></div>
+    </div>
+  </div>
+
+  <div id="circleDetailPage" class="fixed inset-0 z-[60] bg-[#FDF6F0] overflow-y-auto hidden">
+    <div class="sticky top-0 z-10 bg-[#FDF6F0]/95 backdrop-blur-xl px-5 py-3 flex items-center gap-3 border-b border-[#E8DDD4]/50">
+      <button onclick="closeCircleDetail()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors flex-shrink-0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+      <span class="text-base font-extrabold text-[#2D1F14]" id="circleDetailTitle">美食圈</span>
+    </div>
+    <div class="px-5 py-4" id="circleDetailContent"></div>
+    <div class="h-24"></div>
+  </div>
+
+  <div id="myPage" class="fixed inset-0 z-50 bg-[#FDF6F0] overflow-y-auto hidden">
+    <div class="sticky top-0 z-10 bg-[#FDF6F0]/95 backdrop-blur-xl px-5 py-3 flex items-center justify-between border-b border-[#E8DDD4]/50">
+      <button onclick="closeMyPage()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <span class="text-base font-extrabold text-[#2D1F14]">我的</span>
+      <button onclick="showSharePoster()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+      </button>
+    </div>
+    <div class="px-5 pt-4 pb-3">
+      <div class="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1a1a2e] via-[#16213e] to-[#0f3460] p-4 text-white">
+        <div class="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full -translate-y-1/2 translate-x-1/4"></div>
+        <div class="absolute bottom-0 left-1/2 w-48 h-48 bg-white/3 rounded-full translate-y-1/3"></div>
+        <div class="relative flex items-center gap-3 mb-3">
+          <div class="w-12 h-12 rounded-full bg-gradient-to-br from-primary-400 to-accent-400 flex items-center justify-center text-xl font-extrabold shadow-lg" id="myAvatar">U</div>
+          <div><h2 class="text-base font-extrabold" id="myNickname">美食探索者</h2>
+            <div class="flex items-center gap-1.5 mt-0.5"><span id="myLevel" class="text-[10px] px-2 py-0.5 rounded-full bg-white/20 font-semibold">Lv.1</span><span id="myTitle" class="text-[10px] text-white/70">美食新手</span></div>
+          </div>
+        </div>
+        <div class="relative">
+          <div class="flex justify-between text-[10px] text-white/60 mb-1"><span id="myPoints">0 积分</span><span id="myNextLevel">升级还需 100 积分</span></div>
+          <div class="h-1 rounded-full bg-white/15 overflow-hidden"><div id="myExpBar" class="h-full rounded-full bg-gradient-to-r from-primary-400 to-accent-400 transition-all duration-500" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="px-5 pb-4">
+      <div class="grid grid-cols-3 gap-1.5">
+        <div class="bg-white rounded-xl p-2.5 text-center shadow-sm" onclick="showStatDetail('viewed')"><div class="text-lg font-extrabold text-[#2D1F14]" id="myViewedCount">0</div><div class="text-[10px] text-[#8B7355] mt-0.5">浏览</div></div>
+        <div class="bg-white rounded-xl p-2.5 text-center shadow-sm" onclick="showStatDetail('favorited')"><div class="text-lg font-extrabold text-[#2D1F14]" id="myFavCount">0</div><div class="text-[10px] text-[#8B7355] mt-0.5">收藏</div></div>
+        <div class="bg-white rounded-xl p-2.5 text-center shadow-sm" onclick="showStatDetail('chats')"><div class="text-lg font-extrabold text-[#2D1F14]" id="myChatCount">0</div><div class="text-[10px] text-[#8B7355] mt-0.5">对话</div></div>
+      </div>
+    </div>
+    <div class="px-5 space-y-1.5">
+      <div class="bg-white rounded-xl p-3 flex items-center gap-2.5 shadow-sm active:scale-[0.98] transition-transform cursor-pointer" onclick="openMyDetail('foodProfile')"><div class="w-9 h-9 rounded-lg bg-orange-50 flex items-center justify-center text-base">👅</div><div class="flex-1"><div class="text-[13px] font-semibold text-[#2D1F14]">美食档案</div><div class="text-[11px] text-[#8B7355]">你的口味偏好与画像</div></div><svg class="w-3.5 h-3.5 text-[#C4A894]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></div>
+      <div class="bg-white rounded-xl p-3 flex items-center gap-2.5 shadow-sm active:scale-[0.98] transition-transform cursor-pointer" onclick="openMyDetail('reservations')"><div class="w-9 h-9 rounded-lg bg-blue-50 flex items-center justify-center text-base">📅</div><div class="flex-1"><div class="text-[13px] font-semibold text-[#2D1F14]">我的预约</div><div class="text-[11px] text-[#8B7355]">管理你的预约记录</div></div><svg class="w-3.5 h-3.5 text-[#C4A894]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></div>
+      <div class="bg-white rounded-xl p-3 flex items-center gap-2.5 shadow-sm active:scale-[0.98] transition-transform cursor-pointer" onclick="openMyDetail('history')"><div class="w-9 h-9 rounded-lg bg-green-50 flex items-center justify-center text-base">📊</div><div class="flex-1"><div class="text-[13px] font-semibold text-[#2D1F14]">历史记录</div><div class="text-[11px] text-[#8B7355]">你的浏览与互动记录</div></div><svg class="w-3.5 h-3.5 text-[#C4A894]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></div>
+      <div class="bg-white rounded-xl p-3 flex items-center gap-2.5 shadow-sm active:scale-[0.98] transition-transform cursor-pointer" onclick="openHealthPage()"><div class="w-9 h-9 rounded-lg bg-red-50 flex items-center justify-center text-base">💊</div><div class="flex-1"><div class="text-[13px] font-semibold text-[#2D1F14]">健康饮食分析</div><div class="text-[11px] text-[#8B7355]">AI分析你的健康与饮食建议</div></div><svg class="w-3.5 h-3.5 text-[#C4A894]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></div>
+      <div class="bg-white rounded-xl p-3 flex items-center gap-2.5 shadow-sm active:scale-[0.98] transition-transform cursor-pointer" onclick="openAIWeeklyReport()"><div class="w-9 h-9 rounded-lg bg-purple-50 flex items-center justify-center text-base">📋</div><div class="flex-1"><div class="text-[13px] font-semibold text-[#2D1F14]">AI 美食周报</div><div class="text-[11px] text-[#8B7355]">你的每周个性化口味分析</div></div><svg class="w-3.5 h-3.5 text-[#C4A894]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></div>
+    </div>
+    <div class="px-5 pt-5 pb-3">
+      <div class="flex items-center justify-between bg-white rounded-xl p-3 shadow-sm">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-sm">⚙️</div>
+          <div><div class="text-[13px] font-semibold text-[#2D1F14]">初始页面停留</div><div class="text-[11px] text-[#8B7355]" id="overlaySettingStatus">打开时显示定位页</div></div>
+        </div>
+        <button id="overlaySettingToggle" class="relative w-12 h-7 rounded-full transition-colors duration-200 bg-gray-300" onclick="toggleOverlaySetting()">
+          <span class="absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow transition-transform duration-200"></span>
+        </button>
+      </div>
+    </div>
+    <div class="h-20"></div>
+  </div>
+
+  <div id="myDetailPage" class="fixed inset-0 z-[60] bg-[#FDF6F0] overflow-y-auto hidden">
+    <div class="sticky top-0 z-10 bg-[#FDF6F0]/95 backdrop-blur-xl px-5 py-3 flex items-center gap-3 border-b border-[#E8DDD4]/50">
+      <button onclick="closeMyDetail()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors flex-shrink-0">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <span class="text-base font-extrabold text-[#2D1F14]" id="myDetailTitle"></span>
+    </div>
+    <div class="px-5 py-4" id="myDetailContent"></div>
+    <div class="h-20"></div>
+  </div>
+
+  <div id="weeklyReportPage" class="fixed inset-0 z-[70] bg-[#FDF6F0] overflow-y-auto hidden">
+    <div class="sticky top-0 z-10 bg-[#FDF6F0]/95 backdrop-blur-xl px-5 py-3 flex items-center justify-between border-b border-[#E8DDD4]/50">
+      <button onclick="closeWeeklyReport()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <span class="text-base font-extrabold text-[#2D1F14]">📋 AI 美食周报</span>
+      <div class="w-8"></div>
+    </div>
+    <div class="px-5 pt-6 pb-24" id="weeklyReportContent"></div>
+  </div>
+
+  <div id="healthPage" class="fixed inset-0 z-[70] bg-[#FDF6F0] overflow-y-auto hidden">
+    <div class="sticky top-0 z-10 bg-[#FDF6F0]/95 backdrop-blur-xl px-5 py-3 flex items-center justify-between border-b border-[#E8DDD4]/50">
+      <button onclick="closeHealthPage()" class="w-8 h-8 rounded-full bg-white/70 flex items-center justify-center text-[#8B7355] hover:bg-white transition-colors">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <span class="text-base font-extrabold text-[#2D1F14]">💊 健康饮食分析</span>
+      <button onclick="saveHealthData()" class="text-xs font-bold text-primary-500 bg-primary-50 px-3 py-1.5 rounded-full active:scale-95 transition-transform">保存</button>
+    </div>
+    <div class="px-5 pt-6 pb-24" id="healthContent">
+      <div class="bg-white rounded-2xl p-5 shadow-sm mb-4">
+        <h3 class="text-sm font-bold text-[#2D1F14] mb-4">📏 身体信息</h3>
+        <div class="space-y-3">
+          <div><label class="text-xs text-[#8B7355] font-medium">身高 (cm)</label><input type="number" id="healthHeight" placeholder="例如: 170" class="w-full mt-1 bg-[#FDF6F0] border border-[#E8DDD4] rounded-xl px-4 py-2.5 text-sm text-[#2D1F14] focus:border-primary-400 focus:outline-none"></div>
+          <div><label class="text-xs text-[#8B7355] font-medium">体重 (kg)</label><input type="number" id="healthWeight" placeholder="例如: 65" class="w-full mt-1 bg-[#FDF6F0] border border-[#E8DDD4] rounded-xl px-4 py-2.5 text-sm text-[#2D1F14] focus:border-primary-400 focus:outline-none"></div>
+          <div><label class="text-xs text-[#8B7355] font-medium">年龄</label><input type="number" id="healthAge" placeholder="例如: 28" class="w-full mt-1 bg-[#FDF6F0] border border-[#E8DDD4] rounded-xl px-4 py-2.5 text-sm text-[#2D1F14] focus:border-primary-400 focus:outline-none"></div>
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl p-5 shadow-sm mb-4">
+        <h3 class="text-sm font-bold text-[#2D1F14] mb-4">🏥 健康状况</h3>
+        <div class="space-y-2">
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="糖尿病"> <span class="text-sm text-[#2D1F14]">糖尿病</span></label>
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="高血压"> <span class="text-sm text-[#2D1F14]">高血压</span></label>
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="高血脂"> <span class="text-sm text-[#2D1F14]">高血脂</span></label>
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="痛风"> <span class="text-sm text-[#2D1F14]">痛风</span></label>
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="胃病"> <span class="text-sm text-[#2D1F14]">胃病</span></label>
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="过敏体质"> <span class="text-sm text-[#2D1F14]">过敏体质</span></label>
+          <label class="flex items-center gap-2.5 py-2 px-3 bg-[#FDF6F0] rounded-xl cursor-pointer"><input type="checkbox" class="health-check w-4 h-4 accent-red-500" value="减脂期"> <span class="text-sm text-[#2D1F14]">减脂期</span></label>
+        </div>
+        <div class="mt-3"><label class="text-xs text-[#8B7355] font-medium">其他健康说明</label><textarea id="healthOther" placeholder="如有其他健康问题请在此说明..." class="w-full mt-1 bg-[#FDF6F0] border border-[#E8DDD4] rounded-xl px-4 py-2.5 text-sm text-[#2D1F14] focus:border-primary-400 focus:outline-none resize-none h-20"></textarea></div>
+      </div>
+      <button onclick="runHealthAnalysis()" class="w-full bg-gradient-to-r from-red-400 to-primary-500 text-white rounded-2xl py-3.5 font-bold text-sm shadow-lg shadow-red-200/30 active:scale-[0.98] transition-transform flex items-center justify-center gap-2">
+        <span>🩺</span> AI 健康分析
+      </button>
+      <div id="healthResult" class="mt-4 hidden"></div>
+    </div>
+  </div>
+
+  <div id="modalContainer">
+    <div id="detailModal" class="hidden fixed inset-0 z-[150] bg-black/40 backdrop-blur-sm flex items-start justify-center pt-8 sm:pt-14 px-4 overflow-y-auto" onclick="if(event.target===this)closeDetail()">
+      <div id="detailContent" class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-5 relative animate-in fade-in zoom-in"></div>
+    </div>
+    <!-- 一键预约弹窗 -->
+    <div id="reserveModal" class="hidden fixed inset-0 z-[160] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center" onclick="if(event.target===this)closeReserve()">
+      <div class="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full sm:max-w-sm p-0 relative animate-slide-up" onclick="event.stopPropagation()">
+        <!-- 拖拽条 -->
+        <div class="sm:hidden flex justify-center pt-3 pb-0">
+          <div class="w-10 h-1 rounded-full bg-gray-300"></div>
+        </div>
+        <!-- 头部：店铺信息 -->
+        <div class="px-6 pt-5 pb-4 text-center">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-400 to-accent-500 text-white text-2xl shadow-lg shadow-primary-200/30 mb-3">📅</div>
+          <h3 class="text-lg font-bold text-gray-900" id="reserveShopTitle"></h3>
+          <p class="text-sm text-gray-500 mt-0.5" id="reserveRatingText"></p>
+        </div>
+        <!-- 地址（可复制） -->
+        <div class="mx-5 mb-4 bg-gray-50 rounded-2xl p-3.5 cursor-pointer active:bg-gray-100 transition-colors" onclick="copyReserveAddress()" id="reserveAddrBox">
+          <div class="flex items-start gap-2.5">
+            <svg class="w-4 h-4 text-primary-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            <div class="flex-1 min-w-0">
+              <span class="text-sm text-gray-700 leading-relaxed" id="reserveAddrText"></span>
+              <p class="text-[11px] text-gray-400 mt-1" id="reserveCopyHint">点击复制地址</p>
+            </div>
+            <svg class="w-4 h-4 text-gray-300 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" stroke-width="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke-width="2"/></svg>
+          </div>
+        </div>
+        <!-- 操作按钮 -->
+        <div class="px-5 pb-5 flex flex-col gap-2.5">
+          <a id="reserveTelLink" href="#" onclick="saveReservationToProfile()" class="flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-800 text-white rounded-2xl py-3.5 text-sm font-semibold transition-all active:scale-[0.98] shadow-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
+            <span id="reserveTel">拨打电话</span>
+          </a>
+          <a id="reserveAmapLink" href="#" target="_blank" onclick="saveReservationToProfile()" class="flex items-center justify-center gap-2 bg-gradient-to-r from-primary-500 to-accent-500 hover:from-primary-600 hover:to-accent-600 text-white rounded-2xl py-3.5 text-sm font-semibold transition-all active:scale-[0.98] shadow-lg shadow-primary-200/30">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
+            一键导航
+          </a>
+          <button onclick="closeReserve()" class="w-full py-3 text-sm text-gray-400 hover:text-gray-600 font-medium transition-colors">取消</button>
+          <p class="text-center text-[11px] text-gray-400 mt-1 mb-1">💡 系统会将预约记录记入美食档案并参与推荐算法</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="toastContainer" class="fixed top-4 inset-x-0 z-[200] flex flex-col items-center gap-2 pointer-events-none"></div>
+
+  <link rel="stylesheet" href="css/style.css?v=20260626p">
+  <script src="js/i18n.js?v=20260626p"></script>
+  <script src="js/app.js?v=20260626p"></script>
+  <script>
+  // 定位终极兜底：仅当不需要用户手动操作时才强制关闭
+  (function() {
+    var _fallbackMs = 12000;
+    setTimeout(function() {
+      var overlay = document.getElementById('locationOverlay');
+      if (!overlay || overlay.style.display === 'none') return;
+      if (STATE && STATE._overlayMustInput) {
+        console.log('[终极兜底] 等待用户手动操作，不自动关闭');
+        return;
+      }
+      console.warn('[终极兜底] 覆盖层超时未关闭，强制恢复');
+      var app = document.getElementById('app');
+      var nav = document.getElementById('bottomNav');
+      if (app) app.classList.remove('hidden');
+      if (nav) nav.classList.remove('hidden');
+      overlay.style.display = 'none';
+      if (typeof loadRecommendations === 'function') {
+        loadRecommendations();
+        loadProfile();
+      }
+    }, _fallbackMs);
+  })();
+  </script>
+</body>
+</html>

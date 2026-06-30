@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>定位诊断</title>
+<script>
+    window._AMapSecurityConfig = {
+      securityJsCode: 'e4f35e20fd8a70ecf337a007308ee2bd'
+    };
+  </script>
+  <script src="https://webapi.amap.com/maps?v=2.0&key=2a9e87ce7d8869acc88bc311c2b1efde&plugin=AMap.Geolocation,AMap.CitySearch"></script>
+<style>
+body{font-family:sans-serif;padding:16px;background:#f5f5f5}
+.card{background:#fff;border-radius:12px;padding:16px;margin:12px 0;box-shadow:0 2px 8px rgba(0,0,0,.1)}
+.label{font-size:12px;color:#888}.val{font-size:18px;font-weight:bold;color:#333}.ok{color:#10b981}.fail{color:#ef4444}.pending{color:#f59e0b}
+</style>
+</head>
+<body>
+<h2>定位诊断</h2>
+<p style="color:#888">请截图发给我</p>
+
+<div id="results"></div>
+
+<script>
+var t0 = Date.now();
+var results = document.getElementById('results');
+
+function addCard(title, status, detail) {
+  var cls = status === 'OK' ? 'ok' : (status === 'FAIL' ? 'fail' : 'pending');
+  results.innerHTML += '<div class="card"><div class="label">' + title + '</div><div class="val ' + cls + '">' + status + '</div><div style="color:#888;font-size:13px">' + detail + '</div></div>';
+}
+
+// Test 1: Amap SDK loaded?
+addCard('高德SDK加载', typeof AMap !== 'undefined' ? 'OK' : 'FAIL', typeof AMap !== 'undefined' ? 'AMap v' + (AMap.version || '?') : 'AMap未定义');
+
+// Test 2: Amap.CitySearch
+if (typeof AMap !== 'undefined') {
+  AMap.plugin('AMap.CitySearch', function() {
+    var cs = new AMap.CitySearch();
+    cs.getLocalCity(function(status, result) {
+      var ms = Date.now() - t0;
+      if (status === 'complete' && result && result.info === 'OK') {
+        addCard('高德CitySearch', 'OK', '城市: ' + (result.city||'?') + ' | 省份: ' + (result.province||'?') + ' | adcode: ' + (result.adcode||'?') + ' | ' + ms + 'ms');
+      } else {
+        addCard('高德CitySearch', 'FAIL', 'status=' + status + ' info=' + (result&&result.info||'?') + ' | ' + ms + 'ms');
+      }
+    });
+  });
+} else {
+  addCard('高德CitySearch', 'FAIL', 'AMap未加载');
+}
+
+// Test 3: Amap.Geolocation (useNative=false - Amap自有HTTP定位)
+if (typeof AMap !== 'undefined' && AMap.Geolocation) {
+  try {
+    var geo1 = new AMap.Geolocation({enableHighAccuracy:false, timeout:5000, maximumAge:300000, useNative:false});
+    geo1.getCurrentPosition(function(status, result) {
+      var ms = Date.now() - t0;
+      if (status === 'complete' && result && result.position) {
+        addCard('高德定位(useNative=false)', 'OK',
+          'lat:' + result.position.lat.toFixed(4) + ' lng:' + result.position.lng.toFixed(4) +
+          ' | 精度:' + (result.position.accuracy||result.accuracy||'?') + 'm | ' + ms + 'ms');
+      } else {
+        var err = result && result.message ? result.message : (status || 'unknown');
+        addCard('高德定位(useNative=false)', 'FAIL', '错误: ' + err + ' | ' + ms + 'ms');
+      }
+    });
+  } catch(e) {
+    addCard('高德定位(useNative=false)', 'FAIL', '异常: ' + e.message);
+  }
+} else {
+  addCard('高德定位(useNative=false)', 'FAIL', 'AMap.Geolocation不可用');
+}
+
+// Test 4: Browser GPS
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(function(pos) {
+    var ms = Date.now() - t0;
+    addCard('浏览器GPS', 'OK', 'lat:' + pos.coords.latitude.toFixed(4) + ' lng:' + pos.coords.longitude.toFixed(4) + ' | 精度:' + pos.coords.accuracy + 'm | ' + ms + 'ms');
+  }, function(err) {
+    addCard('浏览器GPS', 'FAIL', '错误: ' + err.message + ' (code=' + err.code + ')');
+  }, {enableHighAccuracy: true, timeout: 10000, maximumAge: 0});
+} else {
+  addCard('浏览器GPS', 'FAIL', '浏览器不支持geolocation');
+}
+
+// Test 5: Browser IP (ipapi.co)
+fetch('https://ipapi.co/json/', {signal: AbortSignal.timeout(5000)})
+  .then(function(r){return r.json()})
+  .then(function(d){
+    var ms = Date.now() - t0;
+    if (d && d.city && !d.error) {
+      addCard('浏览器IP(ipapi.co)', 'OK', '城市: ' + d.city + ' | 省份: ' + (d.region||'?') + ' | 国家: ' + (d.country_code||'?') + ' | ' + ms + 'ms');
+    } else {
+      addCard('浏览器IP(ipapi.co)', 'FAIL', '返回无效 ' + JSON.stringify(d).substring(0,100));
+    }
+  })
+  .catch(function(e){ addCard('浏览器IP(ipapi.co)', 'FAIL', e.message); });
+
+// Test 6: Backend IP
+fetch('/api/locate', {signal: AbortSignal.timeout(5000)})
+  .then(function(r){return r.json()})
+  .then(function(d){
+    var ms = Date.now() - t0;
+    if (d.success && d.data) {
+      addCard('后端IP定位', 'OK', '城市: ' + d.data.city + ' | 省份: ' + (d.data.province||'?') + ' | 来源: ' + (d.data.source||'?') + ' | ' + ms + 'ms');
+    } else {
+      addCard('后端IP定位', 'FAIL', JSON.stringify(d).substring(0,100));
+    }
+  })
+  .catch(function(e){ addCard('后端IP定位', 'FAIL', e.message); });
+
+// Test 7: Reverse geocode (if GPS worked, test reverse geocoding)
+setTimeout(function() {
+  if (results.querySelectorAll('.ok').length === 0) {
+    addCard('总结', 'FAIL', '所有定位方法均失败！高德Key可能需要配置jscode（安全密钥）');
+  }
+}, 8000);
+</script>
+</body>
+</html>

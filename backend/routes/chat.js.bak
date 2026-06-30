@@ -1,0 +1,617 @@
+// ========== AI 美食管家对话引擎 v2.0 ==========
+// 从关键词匹配升级为 DeepSeek 驱动的智能对话
+// AI不再是"一个功能"，而是整个交互的编排者
+
+const ai = require('../services/ai');
+const cache = require('../services/cache');
+const recommender = require('../services/recommender');
+const platformService = require('../services/platforms');
+const { enhanceShops, enhanceShopsSync } = require('../services/shopEnhancer');
+const { getCityData } = require('../data/foodDB');
+const { deduplicateShops, matchContentToShops, warmCache, searchShopsTargeted, preFetchCrossValidation, searchAmapWithFallback } = require('./api');
+
+// 对话上下文存储
+const conversations = {};
+
+function getContext(userId) {
+  if (!conversations[userId]) {
+    conversations[userId] = { history: [], lastCity: '北京' };
+  }
+  return conversations[userId];
+}
+
+// 城市名英译（用于英文模式回复中显示）
+const cityNameEn = {
+  '北京':'Beijing','上海':'Shanghai','广州':'Guangzhou','深圳':'Shenzhen','杭州':'Hangzhou',
+  '成都':'Chengdu','重庆':'Chongqing','武汉':'Wuhan','南京':'Nanjing','西安':"Xi'an",
+  '天津':'Tianjin','长沙':'Changsha','青岛':'Qingdao','厦门':'Xiamen','苏州':'Suzhou',
+  '郑州':'Zhengzhou','合肥':'Hefei','南昌':'Nanchang','福州':'Fuzhou','济南':'Jinan',
+  '沈阳':'Shenyang','大连':'Dalian','哈尔滨':'Harbin','长春':'Changchun','太原':'Taiyuan',
+  '石家庄':'Shijiazhuang','昆明':'Kunming','贵阳':'Guiyang','南宁':'Nanning','海口':'Haikou',
+  '兰州':'Lanzhou','西宁':'Xining','银川':'Yinchuan','拉萨':'Lhasa','乌鲁木齐':'Urumqi',
+  '无锡':'Wuxi','宁波':'Ningbo','佛山':'Foshan','东莞':'Dongguan','温州':'Wenzhou',
+  '珠海':'Zhuhai','中山':'Zhongshan','惠州':'Huizhou','常州':'Changzhou','泉州':'Quanzhou',
+};
+
+function setupChatRoutes(app) {
+
+  // ========== AI 对话（核心入口） ==========
+  // SSE 流式聊天端点
+  app.post('/api/chat/stream', async (req, res) => {
+    try {
+      const { message, city, userId, lang } = req.body;
+      const isEn = lang === 'en';
+      if (!message) return res.json({ success: false, reply: isEn ? 'Please enter your question' : '请输入您的问题' });
+
+      const uid = userId || req.userId || 'anonymous';
+      const ctx = getContext(uid);
+      const userCity = city || ctx.lastCity || '北京';
+      ctx.lastCity = userCity;
+
+      let profile = req.userProfile;
+      if (userId && userId !== req.userId) {
+        const { getUserProfile } = require('./profile');
+        profile = getUserProfile(userId) || profile;
+      }
+
+      ctx.history.push({ role: 'user', content: message });
+
+      // 设置 SSE headers
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      });
+
+      // 解析意图
+      const intent = await ai.parseIntent(message, profile, userCity);
+
+      // 搜索相关店铺
+      let dbShops = [];
+      let keywords = [];
+      if (intent.intent === 'search' || intent.intent === 'recommend') {
+        keywords = await ai.generateSearchKeywords(intent, userCity);
+        const existingIds = new Set();
+        for (const kw of keywords.slice(0, 3)) {
+          const results = matchContentToShops(userCity, kw, 20);
+          for (const s of results) {
+            if (!existingIds.has(s.id)) { existingIds.add(s.id); dbShops.push(s); }
+          }
+        }
+        const amapResults = await searchAmapWithFallback(userCity, keywords.join(' '), null, null, null);
+        for (const s of amapResults) {
+          if (!existingIds.has(s.id)) { existingIds.add(s.id); dbShops.push(s); }
+        }
+        // 增强标签
+        if (dbShops.length > 0) dbShops = enhanceShopsSync(dbShops.slice(0, 30), profile);
+      }
+
+      // 流式生成回复
+      const streamResult = await ai.generateConversationReplyStream(ctx.history, profile, dbShops.slice(0, 10), userCity, lang);
+
+      if (streamResult.stream) {
+        // 通过 SSE 逐字推送
+        const apiStream = streamResult.stream;
+        let fullReply = '';
+        let buffer = '';
+        apiStream.on('data', (chunk) => {
+          buffer += chunk.toString();
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              try {
+                const json = JSON.parse(line.slice(6));
+                const content = json.choices?.[0]?.delta?.content || '';
+                if (content) {
+                  fullReply += content;
+                  res.write(`data: ${JSON.stringify({ token: content })}\n\n`);
+                }
+                if (json.choices?.[0]?.finish_reason === 'stop') {
+                  res.write(`data: ${JSON.stringify({ done: true, fullReply })}\n\n`);
+                }
+              } catch {}
+            }
+          }
+        });
+        apiStream.on('end', () => {
+          ctx.history.push({ role: 'assistant', content: fullReply });
+          res.write(`data: ${JSON.stringify({ done: true, fullReply })}\n\n`);
+          res.end();
+        });
+        apiStream.on('error', (err) => {
+          console.warn('[Chat SSE] Stream error:', err.message);
+          const fallback = ai._ruleBasedReply(message, profile, lang);
+          res.write(`data: ${JSON.stringify({ token: fallback, done: true, fullReply: fallback })}\n\n`);
+          ctx.history.push({ role: 'assistant', content: fallback });
+          res.end();
+        });
+      } else {
+        // 非流式回退
+        const reply = streamResult.reply || '';
+        ctx.history.push({ role: 'assistant', content: reply });
+        res.write(`data: ${JSON.stringify({ token: reply, done: true, fullReply: reply })}\n\n`);
+        res.end();
+      }
+    } catch (e) {
+      console.error('[Chat SSE] Error:', e.message);
+      const fallbackMsg = lang === 'en' ? 'Sorry, something went wrong. Please try again.' : '抱歉，出了点问题，请重试。';
+      try { res.write(`data: ${JSON.stringify({ error: true, reply: fallbackMsg, done: true, fullReply: fallbackMsg })}\n\n`); } catch {}
+      res.end();
+    }
+  });
+
+  app.post('/api/chat', async (req, res) => {
+    const { message, city, userId, lang } = req.body;
+    const isEn = lang === 'en';
+    let keywords = []; // 外层声明，供catch和res.json使用
+    if (!message) return res.json({ success: false, reply: isEn ? 'Please enter your question' : '请输入您的问题' });
+    try {
+
+    const uid = userId || req.userId || 'anonymous';
+    const ctx = getContext(uid);
+    const userCity = city || ctx.lastCity || '北京';
+    ctx.lastCity = userCity;
+
+    // 确保使用请求中指定的userId对应的档案（userAuth只从header/query加载）
+    let profile = req.userProfile;
+    if (userId && userId !== req.userId) {
+      const { getUserProfile } = require('./profile');
+      profile = getUserProfile(userId) || profile;
+    }
+
+    ctx.history.push({ role: 'user', content: message });
+
+    // Step 0: 预提取关键词（零开销），判断是否简单搜索可跳过AI
+    const userMsgLower2 = (message || '').toLowerCase();
+    const fillerWords = new Set(['推荐','帮我','找','一下','有没有','什么','好吃','的','餐厅','店铺','几家','哪里','附近','想吃','北京','上海','广州','深圳','成都','杭州']);
+    const msgCoreWords = (message || '').replace(/[，。！!？?、·\s]+/g, ' ').split(' ').filter(w => w.length >= 2 && !fillerWords.has(w));
+    const specificFoodsPre = [
+      '麻辣烫','麻辣拌','冒菜','串串香','钵钵鸡','螺蛳粉','酸辣粉',
+      '热干面','炸酱面','刀削面','兰州拉面','牛肉面','重庆小面',
+      '黄焖鸡','鸡公煲','烤鱼','酸菜鱼','水煮鱼','毛血旺',
+      '寿司','刺身','烧鸟','居酒屋','鳗鱼饭',
+      '披萨','汉堡','牛排','意面','沙拉',
+      '烤肉','烤串','羊肉串','烤全羊',
+      '小龙虾','生蚝','螃蟹','龙虾',
+      '肠粉','虾饺','烧腊','叉烧','煲仔饭','云吞',
+      '煎饼','肉夹馍','凉皮','生煎','小笼包','锅贴','馄饨','饺子',
+      '米线','米粉','过桥米线','奶茶','咖啡','甜品','冰淇淋','蛋糕','面包',
+      '炸鸡','啤酒','卤味','鸭脖',
+    ];
+    const cuisineKeywordsPre = ['火锅','川菜','粤菜','湘菜','日料','韩料','烧烤','西餐',
+      '海鲜','面馆','小吃','素食','清真','早茶','下午茶','自助餐','大排档',
+      '本帮菜','江浙菜','西北菜','东北菜','京菜','新疆菜','东南亚菜',
+      '烤鸭','涮羊肉','小笼包','生煎','串串','麻辣','酸菜鱼',
+    ];
+    const hasScene = /约[会餐]|请客|商务|家庭|聚会|安静|包间|私人|浪漫|高档/.test(message);
+    const hasBudget = /(\d+)\s*(元|块|¥|美元|美金)/.test(message) || /人均|预算/.test(message);
+    const hasFoodOrCuisine = msgCoreWords.some(w => specificFoodsPre.includes(w) || cuisineKeywordsPre.includes(w));
+    const isSimpleFood = !hasScene && !hasBudget && msgCoreWords.length <= 2 && hasFoodOrCuisine;
+    // 有场景/预算但有明确食物/菜系的也走快速通道（规则提取即可）
+    const isFastSearch = hasFoodOrCuisine && msgCoreWords.length <= 5
+      && !message.includes('推荐理由') && !message.includes('详细分析');
+
+    // Step 1: 意图解析 — 快速通道用规则提取，跳过AI（省2-4s）
+    let intent;
+    if (isSimpleFood || isFastSearch) {
+      // 规则提取场景
+      let scene = null;
+      if (/商务|请客|宴请/.test(message)) scene = '商务宴请';
+      else if (/约[会餐]/.test(message)) scene = '二人约会';
+      else if (/家庭|亲子|带孩子/.test(message)) scene = '家庭聚餐';
+      else if (/聚[会餐]/.test(message)) scene = '朋友聚会';
+      // 规则提取预算
+      let budget_min = null, budget_max = null;
+      const priceMatch = message.match(/(\d+)\s*(元|块|¥)/);
+      if (priceMatch) {
+        const price = parseInt(priceMatch[1]);
+        if (/以[下内]|不超过|低于|便宜/.test(message)) budget_max = price;
+        else if (/以[上外]|不低于|超过/.test(message)) budget_min = price;
+        else if (/人均/.test(message)) { budget_min = Math.round(price * 0.6); budget_max = Math.round(price * 1.2); }
+        else budget_max = price;
+      }
+      if (/性价比|实惠|便宜|便宜点/.test(message) && !budget_max) budget_max = 80;
+      if (/高档|奢华|顶级|最贵/.test(message) && !budget_min) budget_min = 200;
+      // 规则提取区域
+      let district = null;
+      const districtMatch = message.match(/(?:在|去|到|找)?([\u4e00-\u9fa5]{2,3})(?:区|路|街|附近|周边)/);
+      if (districtMatch) district = districtMatch[1];
+
+      intent = { intent: 'search', keywords: msgCoreWords, cuisines: [], scene, budget_min, budget_max, district, explanation: msgCoreWords.join(' ') };
+      console.log('[快速通道] ' + (isSimpleFood ? '简单搜索' : '规则意图') + ': ' + msgCoreWords.join(' ') + (scene ? ' 场景:' + scene : '') + (budget_max ? ' 预算:<' + budget_max : '') + ' | 跳过AI');
+    } else {
+      intent = await ai.parseIntent(message, profile, userCity);
+    }
+
+    let reply = '';
+    let cards = [];
+    let suggestions = [];
+
+    if (intent.intent === 'search' || intent.intent === 'recommend') {
+      // Step 2: 提取搜索关键词 — 优先从用户原话中提取，AI兜底
+      keywords = [];
+      const userMsg = (message || '').toLowerCase();
+
+      // 用户原话中的具体美食名直接作为首选搜索词
+      const specificFoods = [
+        '麻辣烫', '麻辣拌', '冒菜', '串串香', '钵钵鸡', '螺蛳粉', '酸辣粉',
+        '热干面', '炸酱面', '刀削面', '兰州拉面', '牛肉面', '重庆小面',
+        '黄焖鸡', '鸡公煲', '烤鱼', '酸菜鱼', '水煮鱼', '毛血旺',
+        '寿司', '刺身', '烧鸟', '居酒屋', '鳗鱼饭',
+        '披萨', '汉堡', '牛排', '意面', '沙拉',
+        '烤肉', '烤串', '羊肉串', '烤全羊',
+        '小龙虾', '生蚝', '螃蟹', '龙虾',
+        '肠粉', '虾饺', '烧腊', '叉烧', '煲仔饭', '云吞',
+        '煎饼', '肉夹馍', '凉皮', '生煎', '小笼包', '锅贴', '馄饨', '饺子',
+        '米线', '米粉', '过桥米线', '奶茶', '咖啡', '甜品', '冰淇淋', '蛋糕', '面包',
+        '炸鸡', '啤酒', '卤味', '鸭脖',
+      ];
+      for (const food of specificFoods) {
+        if (userMsg.includes(food.toLowerCase())) keywords.push(food);
+      }
+
+      // 用户消息中提取菜系/美食类型关键词
+      const cuisineKeywords = ['火锅', '川菜', '粤菜', '湘菜', '日料', '韩料', '烧烤', '西餐',
+        '海鲜', '面馆', '小吃', '素食', '清真', '早茶', '下午茶', '自助餐', '大排档',
+        '本帮菜', '江浙菜', '西北菜', '东北菜', '京菜', '新疆菜', '东南亚菜',
+        '烤鸭', '涮羊肉', '小笼包', '生煎', '串串', '麻辣', '酸菜鱼',
+      ];
+      for (const kw of cuisineKeywords) {
+        // 跳过已被具体食物覆盖的关键词（如麻辣烫不要加麻辣）
+        const alreadyCovered = keywords.some(f => f.includes(kw) || kw.includes(f));
+        if (userMsg.includes(kw.toLowerCase()) && !keywords.includes(kw) && !alreadyCovered) keywords.push(kw);
+      }
+
+      // 用户没提具体食物/菜系 → AI生成关键词
+      if (!keywords.length) {
+        try { keywords = await ai.generateSearchKeywords(intent, userCity); } catch(e) {}
+      }
+
+      // 截断到3个关键词
+      keywords = keywords.slice(0, 3);
+
+      // 最终兜底
+      if (!keywords.length) keywords = [userCity + '美食'];
+
+      console.log(`[AI对话] 提取关键词: [${keywords.join(', ')}] | 城市: ${userCity} | 菜系: [${(intent.cuisines||[]).join(', ')}]`);
+
+      // Step 3: 精准搜索 — 只搜用户要的东西
+      // 判断是否为具体食物（麻辣烫/牛肉面）而非宽泛菜系（火锅/川菜）
+      const specificFoodSet = new Set(specificFoods);
+      const isSpecificFood = keywords.length === 1 && specificFoodSet.has(keywords[0]);
+      // 用户原话中提取的菜系关键词也作为具体搜索
+      const userCuisineKw = cuisineKeywords.filter(k => userMsg.includes(k.toLowerCase()) && k.length <= 3);
+      const isPreciseSearch = isSpecificFood || (keywords.length === 1 && userCuisineKw.length === 1);
+
+      // 构建搜索词：精确搜索不扩展，宽泛搜索扩展1-2个相关词
+      const cuisineMap = {
+        '火锅':['火锅','涮肉','涮羊肉','铜锅'], '川菜':['川菜','川味','四川'], '粤菜':['粤菜','粤式','广东菜','茶餐厅'],
+        '湘菜':['湘菜','湖南菜'], '日料':['日料','日式','日本料理','居酒屋','寿司','刺身','烧鸟','鳗鱼饭'],
+        '韩料':['韩料','韩式','韩国料理','烤肉'], '烧烤':['烧烤','烤串','烤肉'], '西餐':['西餐','牛排','意面','披萨'],
+        '海鲜':['海鲜','龙虾','螃蟹','生蚝'], '面馆':['面馆','面','拉面'], '小吃':['小吃','炸鸡','卤味'],
+        '素食':['素食','素菜','斋'], '清真':['清真','回民'], '早茶':['早茶','点心','虾饺','肠粉'],
+        '本帮菜':['本帮菜','上海菜'], '京菜':['京菜','北京菜','烤鸭'], '东北菜':['东北菜','锅包肉'],
+        '西北菜':['西北菜','兰州拉面','肉夹馍','凉皮'], '新疆菜':['新疆菜','大盘鸡','羊肉串'],
+        '东南亚菜':['东南亚','泰式','越南','印度'], '自助餐':['自助餐','自助'],
+      };
+      const keywordExpand = {
+        '火锅':['涮肉','铜锅'], '川菜':['川味','四川菜'], '粤菜':['港式','茶餐厅'],
+        '日料':['寿司','日本料理'], '烧烤':['烤串','烤肉'], '西餐':['牛排','意面'],
+        '面馆':['拉面','粉面'], '海鲜':['龙虾','螃蟹'], '湘菜':['湖南菜'],
+        '韩料':['韩式','韩国料理'], '清真':['回民','涮羊肉'],
+      };
+
+      let searchKeywords = [keywords[0]]; // 永远以用户原话关键词为主
+      if (!isPreciseSearch) {
+        const expand = keywordExpand[keywords[0]] || [];
+        for (const ek of expand) {
+          if (!searchKeywords.includes(ek)) searchKeywords.push(ek);
+        }
+      }
+      searchKeywords = searchKeywords.slice(0, isPreciseSearch ? 2 : 3);
+
+      const tStart = Date.now();
+      // ===== 智能搜索策略（先单页再补翻页，避免QPS限流） =====
+      const primaryKw = keywords[0].toLowerCase();
+
+      // 第1步：先请求第1页（主关键词），0.6s即可得到25条
+      let allResults = [];
+      const page1Results = await Promise.allSettled(
+        searchKeywords.map(kw => searchAmapWithFallback(userCity, kw, 1))
+      );
+      for (const r of page1Results) {
+        if (r.status === 'fulfilled' && Array.isArray(r.value)) allResults.push(...r.value);
+      }
+      let shops = deduplicateShops(allResults);
+
+      // 第2步：快速预筛 — 如果名称匹配≥12，直接使用（最常见情况）
+      const quickNameMatch = shops.filter(s => (s.name||'').toLowerCase().includes(primaryKw)).length;
+      const needMore = quickNameMatch < 12;
+
+      // 第3步：不够才翻页（第2-3页并行），200ms间隔避QPS
+      if (needMore && shops.length < 30) {
+        await new Promise(r => setTimeout(r, 200)); // 避QPS
+        const [p2, p3] = await Promise.allSettled([
+          searchAmapWithFallback(userCity, keywords[0], 2),
+          searchAmapWithFallback(userCity, keywords[0], 3)
+        ]);
+        for (const r of [p2, p3]) {
+          if (r.status === 'fulfilled' && Array.isArray(r.value)) allResults.push(...r.value);
+        }
+        shops = deduplicateShops(allResults);
+      }
+
+      // 第4步：还不够 → 第4页兜底
+      if (shops.length < 20) {
+        const p4 = await searchAmapWithFallback(userCity, keywords[0], 4);
+        if (Array.isArray(p4) && p4.length) { allResults.push(...p4); shops = deduplicateShops(allResults); }
+      }
+
+      console.log('[AI对话] 关键词:' + keywords[0] + ' | 搜索→' + shops.length + '家(名称匹配' + quickNameMatch + ') | ' + userCity);
+
+      // ===== 智能分层过滤 =====
+      const nameMatchSet = new Set();
+      const nameMatch = shops.filter(s => { if ((s.name||'').toLowerCase().includes(primaryKw)) { nameMatchSet.add(s.id); return true; } return false; });
+      const catMatch = shops.filter(s => { if (nameMatchSet.has(s.id)) return false; const c=(s.category||'').toLowerCase(); const t=(s.rawTypes||[]).map(x=>x.toLowerCase()).join(' '); return c.includes(primaryKw)||t.includes(primaryKw); });
+      const kwNoSuffix = primaryKw.replace(/[菜料馆店面]$/, '');
+      const fuzzyMatch = (kwNoSuffix !== primaryKw) ? shops.filter(s => { if (nameMatchSet.has(s.id)) return false; const n=(s.name||'').toLowerCase(); const ct=(s.category||'').toLowerCase(); if (n.includes(primaryKw)||ct.includes(primaryKw)) return false; return n.includes(kwNoSuffix)||ct.includes(kwNoSuffix); }) : [];
+      let filtered = [...nameMatch, ...catMatch, ...fuzzyMatch];
+      const seen = new Set(); filtered = filtered.filter(s => { if (seen.has(s.id)) return false; seen.add(s.id); return true; });
+      console.log('[AI对话] 过滤: 名称'+nameMatch.length+'+分类'+catMatch.length+'+模糊'+fuzzyMatch.length+'='+filtered.length+'家 | '+userCity);
+      if (filtered.length < 8) { console.log('[AI对话] 不足8家，放宽为全部餐饮'); filtered = shops.slice(0, 30); }
+      shops = filtered;
+
+
+
+      console.log('[计时] 搜索+过滤: ' + (Date.now() - tStart) + 'ms');
+
+      // 预算过滤
+      if (intent.budget_min) shops = shops.filter(s => s.avgPrice >= intent.budget_min);
+      if (intent.budget_max) {
+        const strictFiltered = shops.filter(s => s.avgPrice <= intent.budget_max);
+        if (strictFiltered.length >= 6) shops = strictFiltered;
+        else shops = shops.filter(s => s.avgPrice <= Math.round(intent.budget_max * 1.3));
+      }
+
+      // 菜系相关性预排序
+      const fillerWords = new Set(['推荐','帮我','找','一下','有没有','什么','好吃','的','餐厅','店铺','几家','哪里','附近','想吃','北京','上海','广州','深圳','成都','杭州']);
+      const msgWords = (message || '').replace(/[，。！!？?、·\s]+/g, ' ').split(' ').filter(w => w.length >= 2 && !fillerWords.has(w));
+
+      // 从用户原话中提取菜系 → 注入 intent.cuisines
+      if (!intent.cuisines) intent.cuisines = [];
+      const userMsgLower = (message || '').toLowerCase();
+      for (const [cuisine, aliases] of Object.entries(cuisineMap)) {
+        if (aliases.some(a => userMsgLower.includes(a.toLowerCase())) && !intent.cuisines.includes(cuisine)) {
+          intent.cuisines.push(cuisine);
+        }
+      }
+      for (const kw of keywords) {
+        const kwLower = kw.toLowerCase();
+        for (const [cuisine, aliases] of Object.entries(cuisineMap)) {
+          if (aliases.some(a => kwLower.includes(a.toLowerCase()) || a.toLowerCase().includes(kwLower)) && !intent.cuisines.includes(cuisine)) {
+            intent.cuisines.push(cuisine);
+          }
+        }
+      }
+
+      // 评分排序：硬匹配关键词的排前面
+      shops.forEach(s => {
+        const nameMatch = (s.name || '').toLowerCase().includes(primaryKw) ? 5 : 0;
+        const catMatch = (s.category || '').toLowerCase().includes(primaryKw) ? 3 : 0;
+        s._cuisineBoost = nameMatch + catMatch + (s.rating || 0);
+      });
+      shops.sort((a, b) => (b._cuisineBoost || 0) - (a._cuisineBoost || 0));
+
+      // Step 4: 排序与标签 — 并行化AI调用
+      if (shops.length > 0) {
+        // 判断是否走快速通道：简单关键词 + 无复杂约束
+        const isSimpleQuery = keywords.length === 1 && keywords[0].length <= 3
+          && !intent.scene && !intent.budget_min && !intent.budget_max
+          && !intent.district && !message.includes('约') && !message.includes('请客');
+
+        const topShops = shops.slice(0, 30);
+        const top12 = shops.slice(0, 12);
+
+        console.log('[计时] 预算过滤后: ' + (Date.now() - tStart) + 'ms');
+        // 排序：优先使用规则引擎（<1ms），AI作为后台增强
+        const useAI = ai.enabled && !isSimpleQuery && (intent.scene || intent.budget_max)
+          && message.length > 10;
+        let rankedShops, tagResults;
+        if (useAI) {
+          // 后台AI增强，主线程用规则排序不等待
+          const aiPromise = Promise.all([
+            ai.rankWithReasoning([...topShops], intent, profile).catch(() => null),
+            ai.generateShopTags(top12.map(s => ({...s})), profile).catch(() => null)
+          ]);
+          // 规则排序先返回（不等待AI）
+          rankedShops = ai._ruleBasedRank
+            ? ai._ruleBasedRank(topShops, intent, profile)
+            : topShops.sort((a, b) => ((b._cuisineBoost||0)*3 + (b.rating||0)*2 + (b.reviews>100?1:0)) - ((a._cuisineBoost||0)*3 + (a.rating||0)*2 + (a.reviews>100?1:0)));
+          // AI在后台运行，完成后更新缓存
+          aiPromise.then(([rankResult, tagResult]) => {
+            if (rankResult) console.log('[后台AI] 排序完成');
+            if (tagResult) console.log('[后台AI] 标签完成');
+          }).catch(() => {});
+          tagResults = null; // 不等待AI标签
+        } else {
+          rankedShops = ai._ruleBasedRank
+            ? ai._ruleBasedRank(topShops, intent, profile)
+            : topShops.sort((a, b) => ((b._cuisineBoost||0)*3 + (b.rating||0)*2 + (b.reviews>100?1:0)) - ((a._cuisineBoost||0)*3 + (a.rating||0)*2 + (a.reviews>100?1:0)));
+          tagResults = null;
+        }
+
+        // TikHub 交叉验证（仅当API可用时，不阻塞主流程）
+        if (platformService.tikhubEnabled) {
+          platformService.crossValidateAmapWithTikHub(rankedShops.slice(0, 12), warmCache.dyVideos)
+            .catch(() => {});
+        }
+
+        // 去重 + 增强
+        let enhanced = enhanceShopsSync(deduplicateShops(rankedShops.slice(0, 12)), profile);
+        const spiceFiltered = recommender._filterBySpice(enhanced, profile);
+        if (spiceFiltered.length >= 8) enhanced = spiceFiltered;
+
+        // 合并AI标签
+        if (tagResults) {
+          const tagMap = new Map();
+          tagResults.forEach(s => { if (s.aiTags?.length) tagMap.set(s.id, s.aiTags); });
+          enhanced.forEach(s => { if (tagMap.has(s.id) && !s.aiTags) s.aiTags = tagMap.get(s.id); });
+        }
+
+        // 少于12家时补充（从更广泛的搜索结果中取）
+        if (enhanced.length < 12 && shops.length > enhanced.length) {
+          const existingIds = new Set(enhanced.map(s => s.id));
+          const extras = shops.filter(s => !existingIds.has(s.id)).slice(0, 12 - enhanced.length);
+          if (extras.length) {
+            extras.forEach(s => { s.aiReasoning = ''; s._cuisineBoost = 0; });
+            enhanced = [...enhanced, ...extras];
+            enhanced = enhanceShopsSync(enhanced, profile);
+          }
+        }
+
+        enhanceShops(enhanced.slice(0, 5), profile).catch(() => {});
+        cards = enhanced;
+
+        const aiReasons = enhanced.filter(s => s.aiReasoning).slice(0, 3).map(s => '• ' + s.name + ': ' + s.aiReasoning).join('\n');
+        const displayCity = isEn ? (cityNameEn[userCity] || userCity) : userCity;
+        const searchSummary = keywords.length ? '搜索"' + keywords.join(' ') + '"' : '当前推荐';
+        console.log('[计时] AI调用后: ' + (Date.now() - tStart) + 'ms');
+        const constraintDesc = [];
+        if (intent.scene) constraintDesc.push(intent.scene);
+        if (intent.budget_max) constraintDesc.push('人均<' + intent.budget_max + '元');
+        if (intent.budget_min) constraintDesc.push('人均>' + intent.budget_min + '元');
+        const constraintStr = constraintDesc.length ? '（筛' + constraintDesc.join('+') + '）' : '';
+        reply = isEn
+          ? 'Found ' + rankedShops.length + ' restaurants for "' + keywords.join(' ') + '" in ' + displayCity + ', curated ' + enhanced.length + ' top picks.\n\n' + aiReasons
+          : '为您' + searchSummary + constraintStr + '，在' + displayCity + '找到 ' + rankedShops.length + ' 家精选' + enhanced.length + '家。\n\n' + aiReasons;
+
+        suggestions = (isEn ? [
+          'Show more options', intent.budget_max ? 'Slightly cheaper' : '', 'Nearest to me', 'Highest rated',
+          intent.scene === '商务宴请' || intent.keywords.includes('包间') ? 'Private rooms' : '',
+          intent.keywords.includes('安静') ? 'Quieter spots' : '',
+          intent.scene === '二人约会' ? 'Date spots' : '',
+          intent.scene === '家庭聚餐' ? 'Family-friendly' : ''
+        ] : [
+          '换一批看看', intent.budget_max ? '稍微便宜一点的' : '', '离我最近的', '评分最高的',
+          intent.scene === '商务宴请' || intent.keywords.includes('包间') ? '有包间的' : '',
+          intent.keywords.includes('安静') ? '安静一点的' : '',
+          intent.scene === '二人约会' ? '适合约会的' : '',
+          intent.scene === '家庭聚餐' ? '适合亲子的' : ''
+        ]).filter(Boolean).slice(0, 5);
+      } else {
+        console.log('[计时] AI调用后: ' + (Date.now() - tStart) + 'ms');
+        reply = isEn
+          ? `No exact match for "${intent.explanation}" in ${displayCity}. Want to broaden the search or try another cuisine?`
+          : `在${displayCity}没有找到完全匹配"${intent.explanation}"的餐厅。要不要扩大搜索范围，或者试试其他菜系？`;
+        suggestions = isEn
+          ? ['Broaden search', 'Try another cuisine', 'Remove budget filter', 'Show popular picks']
+          : ['扩大搜索范围', '换一种菜系', '不限预算试试', '看看热门推荐'];
+      }
+    } else if (intent.intent === 'chat') {
+      // 纯对话
+      const dbShops = getCityData(userCity).slice(0, 10).map(s => ({
+        name: s.name, category: s.category, avgPrice: s.avgPrice,
+        rating: s.rating, tags: (s.tags || []).slice(0, 3)
+      }));
+      const result = await ai.generateConversationReply(ctx.history, profile, dbShops, userCity, lang);
+      reply = result.reply;
+    } else {
+      // 通用回复
+      const result = await ai.generateConversationReply(ctx.history, profile, [], userCity, lang);
+      reply = result.reply;
+    }
+
+    ctx.history.push({ role: 'assistant', content: reply });
+    if (ctx.history.length > 30) ctx.history = ctx.history.slice(-30);
+
+    // 保存对话历史到用户档案
+    if (profile) {
+      if (!profile.history.chatHistory) profile.history.chatHistory = [];
+      // 记录搜索关键词 + 匹配店铺ID，用于后续个性化推荐
+      profile.history.chatHistory.push({
+        timestamp: new Date().toISOString(), message, reply,
+        keywords: keywords.slice(0, 3),
+        matchedShops: cards.slice(0, 12).map(function(s) { return s.id; }),
+        city: userCity
+      });
+      if (profile.history.chatHistory.length > 100) profile.history.chatHistory = profile.history.chatHistory.slice(-100);
+
+      // 自动学习偏好：从最近20次搜索提取高频关键词
+      var recentSearches = profile.history.chatHistory.slice(-20);
+      var kwCount = {};
+      recentSearches.forEach(function(h) {
+        (h.keywords || []).forEach(function(k) {
+          kwCount[k] = (kwCount[k] || 0) + 1;
+        });
+      });
+      var topKws = Object.entries(kwCount).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 3).map(function(e) { return e[0]; });
+      if (topKws.length > 0 && !profile.preferences.categories) profile.preferences.categories = [];
+      if (topKws.length > 0 && profile.preferences.categories) {
+        topKws.forEach(function(k) {
+          if (!profile.preferences.categories.includes(k)) {
+            profile.preferences.categories.push(k);
+            if (profile.preferences.categories.length > 10) profile.preferences.categories = profile.preferences.categories.slice(-10);
+          }
+        });
+      }
+
+      try { const { saveProfile } = require('./profile'); saveProfile(profile); } catch (e) {}
+    }
+
+    res.json({
+      success: true,
+      reply,
+      cards: cards.map(s => ({
+        id: s.id, name: s.name, nameEn: s.nameEn || '', category: s.category, avgPrice: s.avgPrice,
+        rating: s.rating, recommendScore: s.recommendScore || s.aiScore,
+        address: s.address, phone: s.phone || '', lat: s.lat || 0, lng: s.lng || 0,
+        tags: (s.aiTags || s.tags || []).slice(0, 6),
+        aiReasoning: s.aiReasoning || '', photos: (s.photos || []).slice(0, 2),
+        reviews: s.reviews || (s.reviewSnippets || []).length,
+        reviewSnippets: (s.reviewSnippets || []).slice(0, 8),
+        crossVerified: s.crossVerified || false,
+        verifySourceCount: s.verifySourceCount || 1,
+        verifySources: s.verifySources || 'amap',
+        douyinVideoCount: s.douyinVideoCount || 0,
+        douyinTopVideo: s.douyinTopVideo || '',
+      })),
+      suggestions,
+      keywords: keywords,
+      intent: { type: intent.intent, explanation: intent.explanation || '' },
+      source: ai.enabled ? 'deepseek' : 'rule'
+    });
+    } catch (e) {
+      console.error('[AI对话] 错误:', e.message);
+      res.json({ success: false, reply: isEn ? 'Sorry, a network error occurred. Please try again.' : '抱歉，网络出现问题，请重试', cards: [], suggestions: [] });
+    }
+  });
+
+  // ========== 对话历史 ==========
+  app.get('/api/chat/history', (req, res) => {
+    const ctx = getContext(req.userId || 'anonymous');
+    res.json({ success: true, data: ctx.history });
+  });
+
+  app.delete('/api/chat/history', (req, res) => {
+    const uid = req.userId || 'anonymous';
+    conversations[uid] = { history: [], lastCity: '北京' };
+    res.json({ success: true, message: '对话历史已清空' });
+  });
+
+  // ========== AI 智能点评（三成语） ==========
+  app.post('/api/chat/review', async (req, res) => {
+    const { shop, lang } = req.body;
+    if (!shop?.name) return res.json({ success: false, review: null });
+    try {
+      const review = await ai.generateShopReview(shop, lang || 'zh');
+      res.json({ success: true, review });
+    } catch (e) {
+      console.log('[AI点评] 生成失败:', e.message);
+      res.json({ success: false, review: null });
+    }
+  });
+}
+
+module.exports = { setupChatRoutes };

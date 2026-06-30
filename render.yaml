@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: food-rs
+    env: node
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: AMAP_API_KEY
+        sync: false
+      - key: NODE_ENV
+        value: production

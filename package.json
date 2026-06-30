@@ -1,0 +1,21 @@
+{
+  "name": "food-rs",
+  "version": "1.0.0",
+  "description": "高智能个性化美食推荐系统 - Food Recommendation System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "food",
+    "recommendation",
+    "美食推荐"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^17.4.2",
+    "express": "^4.22.2",
+    "playwright": "^1.60.0"
+  }
+}

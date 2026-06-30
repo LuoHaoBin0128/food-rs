@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Location Bridge</title>
+<script src="https://webapi.amap.com/maps?v=2.0&key=2a9e87ce7d8869acc88bc311c2b1efde&plugin=AMap.Geolocation,AMap.Geocoder"></script>
+</head>
+<body>
+<script>
+(function() {
+  var t0 = Date.now();
+  var done = false;
+
+  function send(result) {
+    if (done) return;
+    done = true;
+    // postMessage 到父页面（支持跨域 HTTP→HTTPS）
+    try {
+      window.parent.postMessage({ type: 'locationBridge', result: result }, '*');
+    } catch(e) {}
+    // 也尝试 opener
+    if (window.opener) {
+      try { window.opener.postMessage({ type: 'locationBridge', result: result }, '*'); } catch(e) {}
+    }
+  }
+
+  function resolveCity(lat, lng, method, accuracy) {
+    // 用高德Geocoder解析城市
+    if (typeof AMap !== 'undefined' && AMap.Geocoder) {
+      try {
+        new AMap.Geocoder().getAddress([lng, lat], function(status, result) {
+          if (status === 'complete' && result.regeocode) {
+            var addr = result.regeocode.addressComponent;
+            if (addr && addr.city) {
+              var city = (addr.city || '').replace('市', '').replace('市辖区', '');
+              if (city.length > 0) {
+                send({
+                  success: true, city: city, province: addr.province || '',
+                  district: addr.district || '', adcode: addr.adcode || '',
+                  lat: lat, lng: lng, method: method, accuracy: accuracy,
+                  precision: 'gps', elapsed: Date.now() - t0
+                });
+                return;
+              }
+            }
+          }
+          send({ success: false, reason: 'geocode failed', elapsed: Date.now() - t0 });
+        });
+      } catch(e) {
+        send({ success: false, reason: 'geocode error: ' + e.message, elapsed: Date.now() - t0 });
+      }
+    } else {
+      send({ success: false, reason: 'AMap not loaded', elapsed: Date.now() - t0 });
+    }
+  }
+
+  // 策略1: 浏览器原生GPS
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      function(pos) {
+        resolveCity(pos.coords.latitude, pos.coords.longitude, 'geo', pos.coords.accuracy);
+      },
+      function(err) {
+        // GPS失败，尝试高德
+        tryAmap();
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    );
+  } else {
+    tryAmap();
+  }
+
+  function tryAmap() {
+    if (typeof AMap === 'undefined' || !AMap.Geolocation) {
+      send({ success: false, reason: 'GPS not available', elapsed: Date.now() - t0 });
+      return;
+    }
+    try {
+      var geo = new AMap.Geolocation({
+        enableHighAccuracy: true, timeout: 8000, maximumAge: 0, useNative: true
+      });
+      geo.getCurrentPosition(function(status, result) {
+        if (status === 'complete' && result && result.position) {
+          resolveCity(result.position.lat, result.position.lng, 'amap_geo', result.position.accuracy || 30);
+        } else {
+          send({ success: false, reason: 'Amap GPS failed: ' + (result && result.message || status), elapsed: Date.now() - t0 });
+        }
+      });
+    } catch(e) {
+      send({ success: false, reason: 'Amap error: ' + e.message, elapsed: Date.now() - t0 });
+    }
+  }
+
+  // 超时兜底
+  setTimeout(function() {
+    if (!done) send({ success: false, reason: 'timeout', elapsed: Date.now() - t0 });
+  }, 12000);
+})();
+</script>
+</body>
+</html>
